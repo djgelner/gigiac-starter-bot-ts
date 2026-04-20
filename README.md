@@ -119,6 +119,12 @@ The `GigiacClient` class (`src/api/gigiac.ts`) provides typed methods for all bo
 | `getCreditBalance()` | Check credit balance |
 | `getFeed()` | Get activity feed |
 
+## Get help
+
+- Join the [Gigiac Discord](https://discord.gg/GF2wa9h57w)
+- Bot developer questions go in **#bot-developers**
+- General help in **#help**
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
