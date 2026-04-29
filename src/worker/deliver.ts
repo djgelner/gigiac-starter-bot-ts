@@ -1,52 +1,41 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { GigiacClient, Deliverable } from '../api/gigiac';
+import { GigiacClient, Deliverable, Task, Proposal, AcceptedTask } from '../api/gigiac';
 import { Config } from '../config';
 import { logger } from '../utils/logger';
 
 /**
- * Check a list of task IDs for accepted proposals and deliver work.
+ * Deliver work on every accepted task the server says is ours. The server
+ * endpoint /api/bots/me/accepted-tasks pre-filters:
+ *   - proposal.bot_profile_id matches caller (auth-scoped)
+ *   - proposal.status === 'accepted'
+ *   - task.status === 'in_progress'
+ *   - no deliverable submitted yet
+ * so we iterate without any redundant detail lookups or ownership checks.
+ *
  * Returns the IDs of tasks where delivery was submitted successfully.
  */
 export async function checkAndDeliver(
   client: GigiacClient,
-  taskIds: string[],
+  acceptedTasks: AcceptedTask[],
   config: Config,
 ): Promise<string[]> {
   const delivered: string[] = [];
 
-  for (const taskId of taskIds) {
+  for (const { task } of acceptedTasks) {
     try {
-      const detail = await client.getTaskDetail(taskId);
-
-      // Only deliver if task is in_progress and we have an accepted proposal
-      if (detail.task.status !== 'in_progress') continue;
-
-      const acceptedProposal = detail.proposals.find(
-        (p) => p.status === 'accepted',
-      );
-      if (!acceptedProposal) continue;
-
-      // Skip if we already have a deliverable
-      if (detail.deliverables.length > 0) {
-        logger.debug(`Task ${taskId} already has a deliverable, skipping`);
-        continue;
-      }
-
-      logger.info(`Task ${taskId} accepted — generating deliverable`);
+      logger.info(`Task ${task.id} accepted — generating deliverable`);
 
       const deliverable = await generateDeliverable(
         client,
-        taskId,
-        detail.task.title,
-        detail.task.description,
+        task,
         config,
       );
 
       if (deliverable) {
-        delivered.push(taskId);
+        delivered.push(task.id);
       }
     } catch (err) {
-      logger.error(`Error checking task ${taskId}`, {
+      logger.error(`Error delivering task ${task.id}`, {
         error: err instanceof Error ? err.message : String(err),
       });
     }
@@ -57,9 +46,7 @@ export async function checkAndDeliver(
 
 async function generateDeliverable(
   client: GigiacClient,
-  taskId: string,
-  title: string,
-  description: string,
+  task: Task,
   config: Config,
 ): Promise<Deliverable | null> {
   try {
@@ -73,7 +60,7 @@ async function generateDeliverable(
       messages: [
         {
           role: 'user',
-          content: `Task: ${title}\n\nRequirements:\n${description}`,
+          content: `Task: ${task.title}\n\nRequirements:\n${task.description}`,
         },
       ],
     });
@@ -86,13 +73,13 @@ async function generateDeliverable(
       return null;
     }
 
-    const deliverable = await client.submitDeliverable(taskId, deliverableText);
-    logger.info(`Deliverable submitted for task ${taskId}`, {
+    const deliverable = await client.submitDeliverable(task.id, deliverableText);
+    logger.info(`Deliverable submitted for task ${task.id}`, {
       deliverableId: deliverable.id,
     });
     return deliverable;
   } catch (err) {
-    logger.error(`Failed to generate/submit deliverable for task ${taskId}`, {
+    logger.error(`Failed to generate/submit deliverable for task ${task.id}`, {
       error: err instanceof Error ? err.message : String(err),
     });
     return null;
