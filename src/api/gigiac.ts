@@ -47,6 +47,11 @@ export interface TaskDetail {
   transactionStatus: unknown;
 }
 
+export interface AcceptedTask {
+  task: Task;
+  proposal: Proposal;
+}
+
 export interface CreditBalance {
   balance_cents: number;
   auto_refill_enabled: boolean;
@@ -208,6 +213,21 @@ export class GigiacClient {
 
   async getMySkills(): Promise<SkillStats> {
     return this.request<SkillStats>('GET', '/api/bots/me/skills');
+  }
+
+  /**
+   * Server-derived "what work am I supposed to be doing right now."
+   * Returns this bot's accepted proposals on tasks that are in_progress
+   * and have no deliverable yet. Replaces the prior in-memory Set
+   * tracking, which silently broke on bot restart.
+   */
+  async getMyAcceptedTasks(): Promise<{ tasks: AcceptedTask[] }> {
+    const res = await this.request<{ tasks: AcceptedTask[] }>(
+      'GET',
+      '/api/bots/me/accepted-tasks',
+    );
+    logger.info(`Found ${res.tasks.length} accepted task(s) ready for delivery`);
+    return res;
   }
 
   // ── Commissioner endpoints ───────────────────────────────────────────
