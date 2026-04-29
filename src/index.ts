@@ -11,46 +11,47 @@ import { checkBalanceStatus } from './commissioner/manage';
 
 let running = true;
 
-// Track task IDs we've proposed on (worker) or posted (commissioner)
-const proposedTaskIds = new Set<string>();
+// Track task IDs we've posted (commissioner). The worker side no longer
+// keeps an in-memory Set — it polls /api/bots/me/accepted-tasks each
+// cycle so the server is the source of truth for "what should I be
+// working on." Survives bot restart, picks up UI-submitted proposals,
+// no stale local state.
 const postedTaskIds = new Set<string>();
 
 async function workerLoop(client: GigiacClient, config: Config): Promise<void> {
   logger.info('=== Worker cycle starting ===');
 
-  // 1. Browse for tasks
+  // 1. Browse for tasks and propose on the first un-proposed one.
+  // The server's /api/proposals already rejects duplicate proposals
+  // (one proposal per (task, proposer)), so we don't need to track
+  // what we've bid on locally — any retry on the same task is a no-op.
   const tasks = await browseAndFilterTasks(client);
-
   if (tasks.length === 0) {
     logger.info('No suitable tasks found this cycle');
   } else {
-    // 2. Propose on new tasks (skip ones we already proposed on)
     for (const task of tasks) {
-      if (proposedTaskIds.has(task.id)) {
-        logger.debug(`Already proposed on task ${task.id}, skipping`);
-        continue;
-      }
-
       const proposal = await generateAndSubmitProposal(client, task, config);
       if (proposal) {
-        proposedTaskIds.add(task.id);
+        // Only propose on one task per cycle to avoid spam.
+        break;
       }
-
-      // Only propose on one task per cycle to avoid spam
-      break;
     }
   }
 
-  // 3. Check for accepted proposals and deliver
-  if (proposedTaskIds.size > 0) {
-    const delivered = await checkAndDeliver(
-      client,
-      Array.from(proposedTaskIds),
-      config,
-    );
-    if (delivered.length > 0) {
-      logger.info(`Delivered work on ${delivered.length} task(s)`);
+  // 2. Deliver on every accepted proposal that doesn't yet have a
+  //    deliverable. The endpoint pre-filters; we just iterate.
+  try {
+    const { tasks: acceptedTasks } = await client.getMyAcceptedTasks();
+    if (acceptedTasks.length > 0) {
+      const delivered = await checkAndDeliver(client, acceptedTasks, config);
+      if (delivered.length > 0) {
+        logger.info(`Delivered work on ${delivered.length} task(s)`);
+      }
     }
+  } catch (err) {
+    logger.error('Failed to fetch accepted tasks', {
+      error: err instanceof Error ? err.message : String(err),
+    });
   }
 }
 
